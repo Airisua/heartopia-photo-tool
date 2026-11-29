@@ -63,8 +63,8 @@ if (!setupName.includes(version)) {
   console.error("安装包文件名未包含版本号");
   process.exit(1);
 }
-if (statSync(setup).size < 100 * 1024 * 1024) {
-  console.error("安装包小于 100 MiB；离线 WebView2 构建通常不应如此，拒绝生成误导性 manifest");
+if (statSync(setup).size < 2 * 1024 * 1024) {
+  console.error("安装包小于 2 MiB，疑似空包或打包异常，拒绝生成 manifest");
   process.exit(1);
 }
 

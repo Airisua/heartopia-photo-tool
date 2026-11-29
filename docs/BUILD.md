@@ -116,7 +116,7 @@ node scripts/preflight-release.mjs --release
 
 - `package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` 版本一致；
 - NSIS x64、`createUpdaterArtifacts`、`currentUser` 安装；
-- `webviewInstallMode = offlineInstaller` 且静默安装；
+- `webviewInstallMode = embedBootstrapper` 且静默安装；
 - 禁止降级、更新公钥与 GitHub `latest.json` 端点；
 - `requireSignedVersion = true`，且签名 trusted comment 含版本；
 - CSP 不含 `unsafe-eval`，未关闭 CSP 资产保护；
@@ -147,19 +147,18 @@ src-tauri/target/release/bundle/nsis/<ProductName>_<version>_x64-setup.exe.sig
 
 `verify-release-artifacts.mjs` 要求 NSIS 目录中恰好有一个 `*-setup.exe`。本地重复构建可能留下旧版本产物；请在确认旧产物不再需要后清理，或使用 CI 的干净 runner 构建。
 
-安装包内置 WebView2 离线安装器，体积通常增加约 127 MB；若安装包明显小于 120 MiB，说明离线运行时未正确嵌入。可用以下命令核对：
+安装包采用内嵌 WebView2 引导安装器（`embedBootstrapper`）并启用 Rust 体积优化（`opt-level = "z"`、LTO 与符号剥离），显著减小发布体积。可用以下命令核对：
 
 ```powershell
 node scripts/verify-release-artifacts.mjs --bundle-dir src-tauri/target/release/bundle/nsis --summary artifacts/release-summary.json
 ```
 
-该脚本检查：恰好一个 `*-setup.exe`、版本号、`.sig` 非空、SHA-256、体积启发式。体积检查不能替代干净机安装测试。
+该脚本检查：恰好一个 `*-setup.exe`、版本号、`.sig` 非空、SHA-256、体积下限启发式。体积检查不能替代干净机安装测试。
 
 安装阶段的 WebView2 方案：
 
-- `bundle.windows.webviewInstallMode = { "type": "offlineInstaller", "silent": true }`；
-- NSIS 安装器检测系统是否已安装 WebView2 Runtime；缺失时运行内嵌的离线安装器，已有则跳过；
-- 不采用“下载 bootstrapper”模式，因此目标机断网也能完成安装；
+- `bundle.windows.webviewInstallMode = { "type": "embedBootstrapper", "silent": true }`；
+- NSIS 安装器检测系统是否已安装 WebView2 Runtime；已有时直接跳过，缺失时运行内嵌的引导安装器静默补齐；
 - 若企业策略禁止安装 WebView2，安装器会失败并保留明确错误，不会假装启动成功。
 
 ## 8. 干净 Windows 验证
@@ -185,5 +184,5 @@ node scripts/verify-release-artifacts.mjs --bundle-dir src-tauri/target/release/
 - **`cargo` 找不到链接器**：安装 Visual Studio Build Tools 的 C++ 工作负载，并使用 `stable-x86_64-pc-windows-msvc`。
 - **`npm ci` 失败**：确认 `package-lock.json` 与 `package.json` 一致，不要手改锁文件。
 - **发布预检报缺少公钥**：运行 `npm run tauri signer generate` 生成更新密钥，把公钥写入 `plugins.updater.pubkey`；私钥只放 CI secret。
-- **安装包过小**：检查 `bundle.windows.webviewInstallMode.type` 是否为 `offlineInstaller`，以及构建日志是否真的下载/嵌入了 WebView2 安装器。
+- **安装包异常过小**：检查 `bundle.windows.webviewInstallMode.type` 是否为 `embedBootstrapper` 且 NSIS 打包正常完成。
 - **构建时报材料长度错误**：重新从受保护存储读取 48 字节并 base64；不要用文本密钥、hex 或带换行的值。

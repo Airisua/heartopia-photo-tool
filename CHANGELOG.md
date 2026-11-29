@@ -4,6 +4,20 @@
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-11-29
+
+主题现代化升级、自动探测路径增强与安装包体积大幅优化版本。
+
+### Changed
+
+- 升级前端桌面工作台主题，采用更现代的浅灰石膏底色、独立悬浮三栏配置卡片、翠绿主色调、微立体投影及选中态高亮条。
+- 将 Windows 安装包 WebView2 模式由整包内嵌离线安装器切换为轻量化引导安装器（`embedBootstrapper`，静默补齐缺失运行时），并启用 Rust release 体积优化（`opt-level = "z"`、LTO 与符号剥离，`heartopia-photo-core` 保持 `opt-level = 3`），显著缩减安装包与更新包下载体积。
+- 同步调整构建预检、产物校验脚本与架构/构建文档以匹配轻量安装包策略。
+
+### Fixed
+
+- 修复并增强“自动探测”路径能力：改用系统目录接口与多候选路径探测（覆盖 `LocalLow`、`Documents`、`Pictures`、非默认厂商目录与目录联接），避免不可用输出路径干扰探测，并优化已定位目录时的界面提示。
+
 ## [0.1.2] - 2026-11-28
 
 桌面端前端界面视觉优化与文档精简版本；不涉及解密算法或路径安全边界变更。
@@ -79,7 +93,8 @@
 
 - 当前状态：`Pending`。功能、性能、干净 Windows 10/11 安装、真实图片回归和更新链路必须按 `docs/ACCEPTANCE.md` 记录证据；未完成前不得宣称全部验收通过。
 
-[Unreleased]: https://github.com/Airisua/heartopia-photo-tool/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/Airisua/heartopia-photo-tool/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/Airisua/heartopia-photo-tool/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/Airisua/heartopia-photo-tool/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/Airisua/heartopia-photo-tool/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/Airisua/heartopia-photo-tool/releases/tag/v0.1.0

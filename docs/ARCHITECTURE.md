@@ -150,7 +150,7 @@ unix_ms = filetime / 10_000 - 11_644_473_600_000
 ## 9. 安装与运行环境
 
 - NSIS x64 安装包，默认当前用户安装（无需管理员），便于用户态更新。
-- `webviewInstallMode = offlineInstaller`，安装包内置 WebView2 离线安装器；即使目标机没有网络也能补齐运行时。
+- `webviewInstallMode = embedBootstrapper`，安装包内置轻量化 WebView2 引导安装器（约 1.8 MB），兼顾体积控制与缺失运行时时的自动静默补齐；已内置 WebView2 的 Windows 10/11 可直接离线安装。
 - 应用本身离线运行；只有检查更新需要网络，且可关闭。
 - 不依赖游戏进程、官方服务或开发环境。
 

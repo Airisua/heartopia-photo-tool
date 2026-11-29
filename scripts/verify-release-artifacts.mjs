@@ -79,10 +79,10 @@ if (setup) {
   size = statSync(setup).size;
   digest = await sha256(setup);
 
-  const minimum = 120 * 1024 * 1024;
+  const minimum = 2 * 1024 * 1024;
   if (size < minimum && !allowSmall) {
     failures.push(
-      `安装包仅 ${(size / 1024 / 1024).toFixed(1)} MiB；离线 WebView2 安装器应使体积超过 120 MiB`,
+      `安装包仅 ${(size / 1024 / 1024).toFixed(1)} MiB；异常过小（应大于 2 MiB）`,
     );
   }
 }
@@ -136,7 +136,7 @@ const summary = {
   sizeBytes: size,
   sha256: digest,
   signatureLength: signature ? signature.length : 0,
-  offlineWebView2Heuristic: size >= 120 * 1024 * 1024,
+  compactInstallerHeuristic: size >= 2 * 1024 * 1024,
 };
 
 if (summaryPath) {
@@ -148,4 +148,4 @@ console.log(`- ${summary.setup}`);
 console.log(`- ${(size / 1024 / 1024).toFixed(1)} MiB`);
 console.log(`- sha256 ${digest}`);
 console.log(`- signature ${summary.signatureLength} chars`);
-console.log(`- offline WebView2 heuristic: ${summary.offlineWebView2Heuristic ? "pass" : "unverified"}`);
+console.log(`- compact WebView2 bootstrapper heuristic: ${summary.compactInstallerHeuristic ? "pass" : "unverified"}`);

@@ -118,8 +118,8 @@ if (pkg && conf) {
 
   const windows = bundle.windows ?? {};
   const webview = windows.webviewInstallMode ?? {};
-  if (webview.type !== "offlineInstaller") {
-    fail('bundle.windows.webviewInstallMode.type 必须为 "offlineInstaller"（干净机离线运行）');
+  if (webview.type !== "embedBootstrapper") {
+    fail('bundle.windows.webviewInstallMode.type 必须为 "embedBootstrapper"（精简体积同时自动补齐 WebView2）');
   }
   if (webview.silent !== true) {
     fail("bundle.windows.webviewInstallMode.silent 必须为 true");

@@ -4,9 +4,11 @@ use crate::{
     state::{AppState, FailureRow, ScanState, TaskState},
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
+use directories::{BaseDirs, UserDirs};
 use heartopia_photo_core::{
-    ensure_output_allowed, read_snapshot, run_batch, scan, validate_export_target,
-    validate_output_target, BatchRequest, ConflictPolicy, FileStatus, PhotoRecord, ScanRequest,
+    ensure_output_allowed, read_snapshot, run_batch, scan, scan::KNOWN_CAPTURE_DIRS,
+    validate_export_target, validate_output_target, BatchRequest, ConflictPolicy, FileStatus,
+    OutputError, PhotoRecord, ScanRequest,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -72,8 +74,18 @@ fn validate_directory_change(config: &Config, kind: &str, path: &Path) -> Result
         "input" => {
             let input = validate_input(path)?;
             if let Some(output) = &config.output {
-                validate_output_target(&input, &output.path)
-                    .map_err(|_| error("输出目录不能与输入目录相同或位于输入目录内"))?;
+                match validate_output_target(&input, &output.path) {
+                    Ok(_) => {}
+                    Err(
+                        OutputError::OutputEqualsInput
+                        | OutputError::OutputInsideInput
+                        | OutputError::OutputInsideGameTree
+                        | OutputError::ProtectedOutput
+                        | OutputError::OutputReparse
+                        | OutputError::OutputNotDirectory,
+                    ) => return Err(error("输出目录不能与输入目录相同或位于输入目录内")),
+                    Err(_) => {}
+                }
             }
             Ok(input)
         }
@@ -175,11 +187,32 @@ pub fn select_recent(
 pub fn auto_detect_input(app: AppHandle, state: State<'_, AppState>) -> Result<AppView, String> {
     let _operation = state.operation_lock.lock();
     ensure_idle(&state)?;
-    let detected = detect_screen_capture()
-        .ok_or_else(|| error("未自动找到 ScreenCapture 目录，请手动选择"))?;
+    let detected = match detect_screen_capture() {
+        Some(path) => path,
+        None => {
+            log(
+                &app,
+                &state,
+                "warn",
+                "自动探测未找到 ScreenCapture 目录，请手动选择。",
+            );
+            return Err(error("未自动找到 ScreenCapture 目录，请手动选择"));
+        }
+    };
     let selected = {
         let config = state.config.lock();
-        validate_directory_change(&config, "input", &detected)?
+        match validate_directory_change(&config, "input", &detected) {
+            Ok(path) => path,
+            Err(message) => {
+                log(
+                    &app,
+                    &state,
+                    "warn",
+                    &format!("自动探测目录校验失败：{message}"),
+                );
+                return Err(message);
+            }
+        }
     };
     {
         let mut config = state.config.lock();
@@ -191,63 +224,166 @@ pub fn auto_detect_input(app: AppHandle, state: State<'_, AppState>) -> Result<A
     Ok(app_view(&state))
 }
 
-fn is_reparse(path: &Path) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        fs::symlink_metadata(path)
-            .map(|meta| meta.file_attributes() & 0x400 != 0)
-            .unwrap_or(false)
+fn detect_screen_capture() -> Option<PathBuf> {
+    let mut local_low_roots = Vec::new();
+    let mut extra_roots = Vec::new();
+
+    if let Some(base) = BaseDirs::new() {
+        if let Some(local_low) = base.data_local_dir().parent().map(|p| p.join("LocalLow")) {
+            local_low_roots.push(local_low);
+        }
+        extra_roots.push(base.data_local_dir().to_path_buf());
     }
-    #[cfg(not(windows))]
-    {
-        let _ = path;
-        false
+    if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
+        let path = PathBuf::from(local_app_data);
+        if let Some(local_low) = path.parent().map(|p| p.join("LocalLow")) {
+            local_low_roots.push(local_low);
+        }
+        extra_roots.push(path);
     }
+    if let Some(profile) = std::env::var_os("USERPROFILE") {
+        let profile_path = PathBuf::from(profile);
+        local_low_roots.push(profile_path.join("AppData").join("LocalLow"));
+        extra_roots.push(profile_path.join("Documents"));
+        extra_roots.push(profile_path.join("Pictures"));
+    }
+    if let Some(user_dirs) = UserDirs::new() {
+        if let Some(docs) = user_dirs.document_dir() {
+            extra_roots.push(docs.to_path_buf());
+        }
+        if let Some(pics) = user_dirs.picture_dir() {
+            extra_roots.push(pics.to_path_buf());
+        }
+    }
+
+    detect_screen_capture_in(&local_low_roots, &extra_roots)
 }
 
-fn detect_screen_capture() -> Option<PathBuf> {
-    let profile = std::env::var_os("USERPROFILE")?;
-    let default = PathBuf::from(&profile)
-        .join("AppData")
-        .join("LocalLow")
-        .join("xd")
-        .join("心动小镇")
-        .join("ScreenCapture");
-    let mut candidates: Vec<(SystemTime, PathBuf)> = Vec::new();
-    if default.is_dir() {
-        let modified = fs::metadata(&default)
-            .and_then(|meta| meta.modified())
-            .unwrap_or(SystemTime::UNIX_EPOCH);
-        candidates.push((modified, default));
-    }
-    let local_low = PathBuf::from(&profile)
-        .join("AppData")
-        .join("LocalLow")
-        .join("xd");
-    if let Ok(entries) = fs::read_dir(local_low) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if is_reparse(&path) {
-                continue;
-            }
-            let lower_name = entry.file_name().to_string_lossy().to_lowercase();
-            if lower_name.contains("backup") || !path.is_dir() {
-                continue;
-            }
-            let capture = path.join("ScreenCapture");
-            if !capture.is_dir() {
-                continue;
-            }
-            let modified = fs::metadata(path.join("Player.log"))
-                .or_else(|_| fs::metadata(&capture))
-                .and_then(|meta| meta.modified())
-                .unwrap_or(SystemTime::UNIX_EPOCH);
-            if !candidates.iter().any(|(_, existing)| existing == &capture) {
-                candidates.push((modified, capture));
+fn latest_capture_activity(product_dir: Option<&Path>, capture_dir: &Path) -> SystemTime {
+    let mut best = fs::metadata(capture_dir)
+        .and_then(|meta| meta.modified())
+        .unwrap_or(SystemTime::UNIX_EPOCH);
+    if let Some(parent) = product_dir {
+        if let Ok(meta) = fs::metadata(parent.join("Player.log")) {
+            if let Ok(modified) = meta.modified() {
+                best = best.max(modified);
             }
         }
     }
+    for subdir in KNOWN_CAPTURE_DIRS {
+        if let Ok(meta) = fs::metadata(capture_dir.join(subdir)) {
+            if let Ok(modified) = meta.modified() {
+                best = best.max(modified);
+            }
+        }
+    }
+    best
+}
+
+fn has_capture_subdirs(capture_dir: &Path) -> bool {
+    KNOWN_CAPTURE_DIRS
+        .iter()
+        .any(|subdir| capture_dir.join(subdir).is_dir())
+}
+
+fn detect_screen_capture_in(
+    local_low_roots: &[PathBuf],
+    extra_roots: &[PathBuf],
+) -> Option<PathBuf> {
+    let mut seen_paths: HashSet<PathBuf> = HashSet::new();
+    // Score tuple: (non_backup, product_match_rank, has_known_subdirs, latest_activity)
+    let mut candidates: Vec<((bool, u8, bool, SystemTime), PathBuf)> = Vec::new();
+
+    let mut push_candidate =
+        |vendor_name: &str, product_dir: Option<&Path>, product_name: &str, capture: PathBuf| {
+            if !capture.is_dir() {
+                return;
+            }
+            let canonical = fs::canonicalize(&capture).unwrap_or(capture);
+            if !seen_paths.insert(canonical.clone()) {
+                return;
+            }
+            let vendor_lower = vendor_name.to_lowercase();
+            let product_lower = product_name.to_lowercase();
+            let has_subdirs = has_capture_subdirs(&canonical);
+            let is_known_name =
+                product_lower.contains("心动小镇") || product_lower.contains("heartopia");
+            if vendor_lower != "xd" && !is_known_name && !has_subdirs {
+                return;
+            }
+            let non_backup = !product_lower.contains("backup");
+            let match_rank = if vendor_lower == "xd"
+                && (product_lower == "心动小镇" || product_lower == "heartopia")
+            {
+                3
+            } else if is_known_name {
+                2
+            } else if vendor_lower == "xd" {
+                1
+            } else {
+                0
+            };
+            let activity = latest_capture_activity(product_dir, &canonical);
+            candidates.push(((non_backup, match_rank, has_subdirs, activity), canonical));
+        };
+
+    for root in local_low_roots {
+        if !root.is_dir() {
+            continue;
+        }
+        for (vendor, product) in [
+            ("xd", "心动小镇"),
+            ("xd", "Heartopia"),
+            ("XD", "心动小镇"),
+            ("XD", "Heartopia"),
+        ] {
+            let product_dir = root.join(vendor).join(product);
+            push_candidate(
+                vendor,
+                Some(&product_dir),
+                product,
+                product_dir.join("ScreenCapture"),
+            );
+        }
+        let Ok(vendors) = fs::read_dir(root) else {
+            continue;
+        };
+        for vendor_entry in vendors.flatten() {
+            let vendor_path = vendor_entry.path();
+            if !vendor_path.is_dir() {
+                continue;
+            }
+            let vendor_name = vendor_entry.file_name().to_string_lossy().into_owned();
+            let Ok(products) = fs::read_dir(&vendor_path) else {
+                continue;
+            };
+            for product_entry in products.flatten() {
+                let product_path = product_entry.path();
+                if !product_path.is_dir() {
+                    continue;
+                }
+                let product_name = product_entry.file_name().to_string_lossy().into_owned();
+                let capture = product_path.join("ScreenCapture");
+                push_candidate(&vendor_name, Some(&product_path), &product_name, capture);
+            }
+        }
+    }
+
+    for extra in extra_roots {
+        if !extra.is_dir() {
+            continue;
+        }
+        for product in ["心动小镇", "Heartopia"] {
+            let product_dir = extra.join(product);
+            push_candidate(
+                "extra",
+                Some(&product_dir),
+                product,
+                product_dir.join("ScreenCapture"),
+            );
+        }
+    }
+
     candidates.sort_by_key(|entry| std::cmp::Reverse(entry.0));
     candidates.into_iter().next().map(|(_, path)| path)
 }
@@ -1099,5 +1235,55 @@ mod update_policy_tests {
     fn installer_download_does_not_inherit_the_short_metadata_deadline() {
         assert!(update_download_timeout() > UPDATE_CHECK_TIMEOUT);
         assert!(update_download_timeout() >= Duration::from_secs(10 * 60));
+    }
+
+    #[test]
+    fn detects_default_heartopia_capture_and_deprioritizes_backup() {
+        let temp = tempfile::tempdir().unwrap();
+        let local_low = temp.path().join("LocalLow");
+        let primary = local_low.join("xd").join("心动小镇").join("ScreenCapture");
+        let backup = local_low
+            .join("xd")
+            .join("心动小镇_backup_20260922")
+            .join("ScreenCapture");
+        std::fs::create_dir_all(primary.join("Photo")).unwrap();
+        std::fs::create_dir_all(backup.join("Photo")).unwrap();
+
+        let detected = super::detect_screen_capture_in(&[local_low], &[]).unwrap();
+        assert_eq!(detected, std::fs::canonicalize(primary).unwrap());
+    }
+
+    #[test]
+    fn detects_alternative_vendor_or_extra_capture_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let local_low = temp.path().join("LocalLow");
+        let alt = local_low
+            .join("XD Entertainment")
+            .join("Heartopia")
+            .join("ScreenCapture");
+        std::fs::create_dir_all(alt.join("Photo")).unwrap();
+
+        let detected = super::detect_screen_capture_in(&[local_low], &[]).unwrap();
+        assert_eq!(detected, std::fs::canonicalize(alt).unwrap());
+
+        let docs = temp.path().join("Documents");
+        let doc_capture = docs.join("心动小镇").join("ScreenCapture");
+        std::fs::create_dir_all(&doc_capture).unwrap();
+        let detected_doc = super::detect_screen_capture_in(&[], &[docs]).unwrap();
+        assert_eq!(detected_doc, std::fs::canonicalize(doc_capture).unwrap());
+    }
+
+    #[test]
+    fn returns_none_when_no_capture_directory_exists() {
+        let temp = tempfile::tempdir().unwrap();
+        let local_low = temp.path().join("LocalLow");
+        std::fs::create_dir_all(
+            local_low
+                .join("OtherVendor")
+                .join("OtherGame")
+                .join("ScreenCapture"),
+        )
+        .unwrap();
+        assert!(super::detect_screen_capture_in(&[local_low], &[]).is_none());
     }
 }

@@ -31,7 +31,7 @@ export function SelectionBar({
 }: SelectionBarProps) {
   const hiddenSelected = Math.max(0, selected - visibleSelected);
   return (
-    <div className="selection-bar">
+    <div className={`selection-bar ${selected > 0 ? "has-selection" : ""}`}>
       <div className="selection-summary" aria-live="polite">
         <span className="selection-number">{selected.toLocaleString("zh-CN")}</span>
         <span>张已选择</span>

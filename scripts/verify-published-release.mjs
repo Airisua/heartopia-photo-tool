@@ -261,8 +261,8 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
         } else {
           const range = probe.headers.get("content-range");
           const total = Number(range?.split("/")?.[1] ?? probe.headers.get("content-length") ?? 0);
-          if (total > 0 && total < 100 * 1024 * 1024) {
-            failures.push(`安装包仅 ${(total / 1024 / 1024).toFixed(1)} MiB，疑似未内置 WebView2`);
+          if (total > 0 && total < 2 * 1024 * 1024) {
+            failures.push(`安装包仅 ${(total / 1024 / 1024).toFixed(1)} MiB，体积异常过小`);
           }
         }
         await probe.body?.cancel();

@@ -604,13 +604,21 @@ export default function App() {
     setPendingDirectory("input");
     try {
       const next = await autoDetectInput();
-      applyDirectoryState("input", next, "已自动定位图片目录。");
+      const inputChanged = appState?.input?.token !== next.input?.token;
+      const label = safeDirectoryLabel(next.input?.label);
+      setAppState(sanitizeAppView(next));
+      if (inputChanged) {
+        resetLibrary();
+        notify("success", `已自动定位到「${label}」，点击“扫描图片”即可读取。`);
+      } else {
+        notify("info", `已定位到当前目录「${label}」，点击“扫描图片”即可读取。`);
+      }
     } catch (error) {
       notify("error", userMessage(error, "没有找到默认的游戏图片目录，请手动选择。"));
     } finally {
       setPendingDirectory(null);
     }
-  }, [applyDirectoryState, busy, notify, pendingDirectory]);
+  }, [appState?.input?.token, busy, notify, pendingDirectory, resetLibrary]);
 
   const handleScan = useCallback(async () => {
     if (!appState?.input) {
